@@ -13,6 +13,7 @@ export const AGENT_NAMES = [
   "opencode",
   "copilot",
   "pi",
+  "antigravity",
 ] as const;
 
 export type AgentName = (typeof AGENT_NAMES)[number];
@@ -190,6 +191,15 @@ function isReservedAgentArg(agent: AgentName, arg: string): boolean {
         arg === "-v" ||
         arg === "--api-key" ||
         arg.startsWith("--api-key=")
+      );
+    case "antigravity":
+      return (
+        arg === "--print" ||
+        arg === "-p" ||
+        arg === "--yes" ||
+        arg === "-y" ||
+        arg === "--output-format" ||
+        arg.startsWith("--output-format=")
       );
   }
 }

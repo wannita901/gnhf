@@ -7,6 +7,7 @@ import {
 import { getAcpTarget, isAcpSpec, type AgentSpec } from "../config.js";
 import type { RunInfo } from "../run.js";
 import { AcpAgent } from "./acp.js";
+import { AntigravityAgent } from "./antigravity.js";
 import { ClaudeAgent } from "./claude.js";
 import { CopilotAgent } from "./copilot.js";
 import { CodexAgent } from "./codex.js";
@@ -69,6 +70,12 @@ export function createAgent(
       });
     case "pi":
       return new PiAgent({
+        bin: pathOverride,
+        extraArgs: agentArgsOverride,
+        schema,
+      });
+    case "antigravity":
+      return new AntigravityAgent({
         bin: pathOverride,
         extraArgs: agentArgsOverride,
         schema,
