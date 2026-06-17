@@ -112,18 +112,7 @@ ${JSON.stringify(schema, null, 2)}`;
 }
 
 function buildAntigravityArgs(prompt: string, extraArgs?: string[]): string[] {
-  const userArgs = extraArgs ?? [];
-  const userSpecifiedApproval = userArgs.some(
-    (arg) => arg === "--yes" || arg === "-y",
-  );
-
-  return [
-    ...userArgs,
-    "--print",
-    ...(userSpecifiedApproval ? [] : ["--yes"]),
-    "-p",
-    prompt,
-  ];
+  return [...(extraArgs ?? []), "--print", "--yes", "-p", prompt];
 }
 
 // Errors that won't get better by retrying (quota/billing). Conservative on

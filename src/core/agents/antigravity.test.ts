@@ -88,16 +88,6 @@ describe("AntigravityAgent", () => {
     ]);
   });
 
-  it("does not add --yes when the user already supplied it", () => {
-    const proc = createMockProcess();
-    mockSpawn.mockReturnValue(proc);
-
-    void new AntigravityAgent({ extraArgs: ["--yes"] }).run("p", "/dir");
-
-    const args = mockSpawn.mock.calls[0][1] as string[];
-    expect(args.filter((a) => a === "--yes")).toHaveLength(1);
-  });
-
   it("resolves with the parsed structured output on clean exit", async () => {
     const proc = createMockProcess();
     mockSpawn.mockReturnValue(proc);
