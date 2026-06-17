@@ -51,6 +51,9 @@ import {
 import { readStdinText } from "./core/stdin.js";
 import { startSleepPrevention } from "./core/sleep.js";
 import { createAgent } from "./core/agents/factory.js";
+import type { Agent } from "./core/agents/types.js";
+import { buildPanel } from "./core/panel-build.js";
+import { PanelConfigError, resolvePanel } from "./core/panel-config.js";
 import { getDefaultTelemetry, initDefaultTelemetry } from "./core/telemetry.js";
 import {
   getCommitMessageSchemaFields,
@@ -600,6 +603,19 @@ program
     parseMeteorFrequency,
     3,
   )
+  .option(
+    "--panel [models]",
+    "Plan-fusion panel: N agents plan in parallel, a judge synthesizes one plan, one agent implements it. Comma-separated models (e.g. claude,codex), or bare for the default agent xN. Cross-model panels give the real diversity win.",
+  )
+  .option(
+    "--panel-size <n>",
+    "Number of same-model panel agents when --panel has a single model (default 3)",
+    parseNonNegativeInteger,
+  )
+  .option(
+    "--judge <agent>",
+    "Agent that judges and synthesizes panel plans (default: first panel model)",
+  )
   .option("--mock", "", false)
   .action(
     async (
@@ -614,6 +630,9 @@ program
         currentBranch: boolean;
         push: boolean;
         meteorFrequency: number;
+        panel?: string | boolean;
+        panelSize?: number;
+        judge?: string;
         mock: boolean;
       },
     ) => {
@@ -702,6 +721,26 @@ program
       if (options.currentBranch && options.worktree) {
         console.error("Cannot combine --current-branch and --worktree.");
         process.exit(1);
+      }
+
+      // Validate panel options before any branch or run dir is created so a
+      // typo'd --panel/--judge/--panel-size cannot leave orphaned state behind.
+      // resolvePanel is pure; buildPanel re-resolves later for the schema writes.
+      if (options.panel !== undefined) {
+        try {
+          resolvePanel({
+            panel: options.panel,
+            panelSize: options.panelSize,
+            judge: options.judge,
+            defaultAgent: isAgentName(config.agent) ? config.agent : undefined,
+          });
+        } catch (err) {
+          if (err instanceof PanelConfigError) {
+            console.error(err.message);
+            process.exit(1);
+          }
+          throw err;
+        }
       }
 
       const cliStopWhen =
@@ -956,16 +995,45 @@ program
       });
 
       const nativeAgent = getNativeAgentName(config.agent);
-      const agent = createAgent(
-        config.agent,
-        runInfo,
-        nativeAgent ? config.agentPathOverride[nativeAgent] : undefined,
-        nativeAgent ? config.agentArgsOverride?.[nativeAgent] : undefined,
-        {
-          ...schemaOptions,
-          acpRegistryOverrides: config.acpRegistryOverrides,
-        },
-      );
+      const baseAgentOptions = {
+        ...schemaOptions,
+        acpRegistryOverrides: config.acpRegistryOverrides,
+      };
+      let agent: Agent;
+      if (options.panel !== undefined) {
+        try {
+          const built = buildPanel({
+            panel: options.panel,
+            panelSize: options.panelSize,
+            judge: options.judge,
+            runInfo,
+            config: { ...config, commitMessage: effectiveCommitMessage },
+            baseAgentOptions,
+          });
+          for (const warning of built.warnings) {
+            console.error(`gnhf: ${warning}`);
+          }
+          appendDebugLog("panel:configured", {
+            models: built.models,
+            judge: built.judge,
+          });
+          agent = built.runner;
+        } catch (err) {
+          if (err instanceof PanelConfigError) {
+            console.error(err.message);
+            process.exit(1);
+          }
+          throw err;
+        }
+      } else {
+        agent = createAgent(
+          config.agent,
+          runInfo,
+          nativeAgent ? config.agentPathOverride[nativeAgent] : undefined,
+          nativeAgent ? config.agentArgsOverride?.[nativeAgent] : undefined,
+          baseAgentOptions,
+        );
+      }
       const orchestrator = new Orchestrator(
         { ...config, commitMessage: effectiveCommitMessage },
         agent,

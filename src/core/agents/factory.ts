@@ -3,6 +3,7 @@ import {
   buildAgentOutputSchema,
   type Agent,
   type AgentOutputCommitField,
+  type AgentOutputSchema,
 } from "./types.js";
 import { getAcpTarget, isAcpSpec, type AgentSpec } from "../config.js";
 import type { RunInfo } from "../run.js";
@@ -19,6 +20,11 @@ export interface CreateAgentOptions {
   includeStopField: boolean;
   commitFields?: AgentOutputCommitField[];
   acpRegistryOverrides?: Record<string, string>;
+  // Panel fusion builds plan/judge agents with a non-default schema. When set,
+  // these override the schema the agent enforces; schemaPath is what the
+  // file-based agents (codex, rovodev) point their --output-schema flag at.
+  schema?: AgentOutputSchema;
+  schemaPath?: string;
 }
 
 export function createAgent(
@@ -28,10 +34,13 @@ export function createAgent(
   agentArgsOverride: string[] | undefined,
   options: CreateAgentOptions,
 ): Agent {
-  const schema = buildAgentOutputSchema({
-    includeStopField: options.includeStopField,
-    commitFields: options.commitFields,
-  });
+  const schema: AgentOutputSchema =
+    options.schema ??
+    buildAgentOutputSchema({
+      includeStopField: options.includeStopField,
+      commitFields: options.commitFields,
+    });
+  const schemaPath = options.schemaPath ?? runInfo.schemaPath;
 
   if (isAcpSpec(spec)) {
     return new AcpAgent({
@@ -52,7 +61,7 @@ export function createAgent(
         schema,
       });
     case "codex":
-      return new CodexAgent(runInfo.schemaPath, {
+      return new CodexAgent(schemaPath, {
         bin: pathOverride,
         extraArgs: agentArgsOverride,
       });
@@ -81,7 +90,7 @@ export function createAgent(
         schema,
       });
     case "rovodev":
-      return new RovoDevAgent(runInfo.schemaPath, {
+      return new RovoDevAgent(schemaPath, {
         bin: pathOverride,
         extraArgs: agentArgsOverride,
       });

@@ -295,6 +295,32 @@ export function resetHard(cwd: string): void {
   git(["clean", "-fd"], cwd);
 }
 
+// Stash all working-tree changes (tracked and untracked) so a following
+// read-only stage starts from a clean checkout. Returns true when something was
+// stashed, which the caller must pass back to restoreWorkingTree. A clean tree
+// is a no-op (git stash with nothing to save would error), so it returns false.
+export function stashWorkingTree(cwd: string): boolean {
+  if (!git(["status", "--porcelain"], cwd)) return false;
+  git(["stash", "push", "--include-untracked", "-m", "gnhf: panel plan"], cwd);
+  return true;
+}
+
+// Drop any changes made since stashWorkingTree, then restore the previously
+// stashed changes when there were any. Hard-resets to baseSha (the HEAD captured
+// before the read-only stage) rather than HEAD so a stray commit the stage left
+// behind is discarded too, and the stash replays onto its original base instead
+// of a moved HEAD. Used to undo what a read-only stage did without losing
+// pre-existing uncommitted work.
+export function restoreWorkingTree(
+  cwd: string,
+  stashed: boolean,
+  baseSha: string,
+): void {
+  git(["reset", "--hard", baseSha], cwd);
+  git(["clean", "-fd"], cwd);
+  if (stashed) git(["stash", "pop"], cwd);
+}
+
 export function getRepoRootDir(cwd: string): string {
   return git(["rev-parse", "--show-toplevel"], cwd);
 }
