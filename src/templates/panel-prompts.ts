@@ -11,6 +11,34 @@ export interface PanelPlan {
   approach: string;
 }
 
+// One agent's opinion in a --panel-discuss round.
+export interface PanelOpinion {
+  round: number; // 1-based
+  model: string;
+  opinion: string;
+}
+
+export type DiscussRound = PanelOpinion[];
+
+function renderPlans(plans: PanelPlan[]): string {
+  return plans
+    .map(
+      (p) =>
+        `### Plan ${p.index} (by ${p.model})\nplan: ${p.plan}\napproach: ${p.approach}`,
+    )
+    .join("\n\n");
+}
+
+function renderRounds(rounds: DiscussRound[]): string {
+  return rounds
+    .map(
+      (round, i) =>
+        `### Round ${i + 1}\n` +
+        round.map((o) => `- ${o.model}: ${o.opinion}`).join("\n"),
+    )
+    .join("\n\n");
+}
+
 export function buildPlanPrompt(taskPrompt: string): string {
   return `## Panel planning mode
 
@@ -28,20 +56,43 @@ Output ONLY JSON with two fields:
 ${taskPrompt}`;
 }
 
+export function buildDiscussPrompt(
+  taskPrompt: string,
+  plans: PanelPlan[],
+  priorRounds: DiscussRound[],
+): string {
+  const priorBlock = priorRounds.length
+    ? `\n\n## Opinions so far\n\n${renderRounds(priorRounds)}`
+    : "";
+
+  return `## Panel discussion mode
+
+Several agents independently proposed plans for the next iteration of the task below. Review all the plans${priorRounds.length ? " and the opinions expressed so far" : ""}, then give your opinion to the judge: which plan(s) are strongest, what is worth combining, and what risks to avoid. Do NOT modify files or rewrite a full plan — just advise.
+
+Output ONLY JSON with one field:
+- opinion: your concise opinion for the judge
+
+## Proposed plans
+
+${renderPlans(plans)}${priorBlock}
+
+## Task
+
+${taskPrompt}`;
+}
+
 export function buildJudgePrompt(
   taskPrompt: string,
   plans: PanelPlan[],
+  rounds: DiscussRound[] = [],
 ): string {
-  const rendered = plans
-    .map(
-      (p) =>
-        `### Plan ${p.index} (by ${p.model})\nplan: ${p.plan}\napproach: ${p.approach}`,
-    )
-    .join("\n\n");
+  const discussionBlock = rounds.length
+    ? `\n\n## Discussion\n\n${renderRounds(rounds)}`
+    : "";
 
   return `## Panel judge mode
 
-Several agents independently proposed plans for the next iteration of the task below. Compare them, then choose the strongest base plan and synthesize an improved plan that folds in the best ideas from the others.
+Several agents independently proposed plans for the next iteration of the task below${rounds.length ? ", then discussed them" : ""}. Compare them, then choose the strongest base plan and synthesize an improved plan that folds in the best ideas from the others.
 
 Output ONLY JSON with:
 - chosen_index: the index of the base plan you build on (must be one of the indices listed below)
@@ -50,7 +101,7 @@ Output ONLY JSON with:
 
 ## Proposed plans
 
-${rendered}
+${renderPlans(plans)}${discussionBlock}
 
 ## Task
 

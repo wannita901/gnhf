@@ -85,4 +85,32 @@ describe("resolvePanel", () => {
       resolvePanel({ panel: "claude,codex", judge: "opencode" }),
     ).toThrow(PanelConfigError);
   });
+
+  it("resolves discuss rounds (absent=0, bare=1, value=N)", () => {
+    expect(resolvePanel({ panel: "claude,codex" }).discussRounds).toBe(0);
+    expect(
+      resolvePanel({ panel: "claude,codex", panelDiscuss: true }).discussRounds,
+    ).toBe(1);
+    expect(
+      resolvePanel({ panel: "claude,codex", panelDiscuss: 3 }).discussRounds,
+    ).toBe(3);
+  });
+
+  it("rejects discuss rounds < 1 when explicitly given", () => {
+    expect(() =>
+      resolvePanel({ panel: "claude,codex", panelDiscuss: 0 }),
+    ).toThrow(PanelConfigError);
+  });
+
+  it("warns that discuss is skipped on a sub-2-agent panel", () => {
+    const r = resolvePanel({
+      panel: "claude",
+      panelSize: 1,
+      panelDiscuss: 1,
+    });
+    expect(r.discussRounds).toBe(1);
+    expect(r.warnings.some((w) => w.includes("--panel-discuss needs 2+"))).toBe(
+      true,
+    );
+  });
 });

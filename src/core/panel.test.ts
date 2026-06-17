@@ -38,6 +38,15 @@ function fakeAgent(
   return agent;
 }
 
+function throwingAgent(name: string): Agent {
+  return {
+    name,
+    run: vi.fn(async () => {
+      throw new Error(`${name} failed`);
+    }),
+  };
+}
+
 function planOut(plan: string) {
   return { plan, approach: `approach: ${plan}` };
 }
@@ -51,8 +60,19 @@ function implementOut(summary: string): Record<string, unknown> {
   };
 }
 
-function member(model: string, plan: Agent, implement: Agent): PanelMember {
-  return { model, plan, implement };
+function member(
+  model: string,
+  plan: Agent,
+  implement: Agent,
+  discuss?: Agent,
+): PanelMember {
+  return {
+    model,
+    plan,
+    implement,
+    discuss:
+      discuss ?? fakeAgent(`${model}-discuss`, { opinion: `op ${model}` }),
+  };
 }
 
 describe("PanelRunner", () => {
@@ -70,6 +90,7 @@ describe("PanelRunner", () => {
     const runner = new PanelRunner({
       members: [member("claude", planA, implA), member("codex", planB, implB)],
       judge,
+      discussRounds: 0,
     });
 
     const result = await runner.run("OBJECTIVE", "/cwd");
@@ -77,24 +98,15 @@ describe("PanelRunner", () => {
     expect(result.output.summary).toBe("done B"); // chose index 1 -> codex
     expect(implA.run).not.toHaveBeenCalled();
     expect(implB.run).toHaveBeenCalledOnce();
-    // implementer prompt carries the synthesized plan + original objective
     expect(implB.lastPrompt).toContain("SYNTH PLAN");
     expect(implB.lastPrompt).toContain("OBJECTIVE");
-    // plan agents got a plan-mode prompt
     expect(planA.lastPrompt).toContain("Panel planning mode");
-    // judge saw both plans
     expect(judge.lastPrompt).toContain("plan A");
     expect(judge.lastPrompt).toContain("plan B");
   });
 
   it("survives a planning agent that throws", async () => {
     const planA = fakeAgent("a-plan", planOut("A"));
-    const planB: Agent = {
-      name: "b-plan",
-      run: vi.fn(async () => {
-        throw new Error("boom");
-      }),
-    };
     const implA = fakeAgent("a-impl", implementOut("done A"));
     const implB = fakeAgent("b-impl", implementOut("done B"));
     const judge = fakeAgent("judge", {
@@ -104,8 +116,12 @@ describe("PanelRunner", () => {
     });
 
     const runner = new PanelRunner({
-      members: [member("a", planA, implA), member("b", planB, implB)],
+      members: [
+        member("a", planA, implA),
+        member("b", throwingAgent("b-plan"), implB),
+      ],
       judge,
+      discussRounds: 0,
     });
 
     const result = await runner.run("OBJ", "/cwd");
@@ -114,12 +130,6 @@ describe("PanelRunner", () => {
   });
 
   it("rejects when every planning agent fails", async () => {
-    const fail = (): Agent => ({
-      name: "x",
-      run: vi.fn(async () => {
-        throw new Error("nope");
-      }),
-    });
     const judge = fakeAgent("judge", {
       chosen_index: 0,
       synthesized_plan: "S",
@@ -127,10 +137,19 @@ describe("PanelRunner", () => {
     });
     const runner = new PanelRunner({
       members: [
-        member("a", fail(), fakeAgent("ai", implementOut("a"))),
-        member("b", fail(), fakeAgent("bi", implementOut("b"))),
+        member(
+          "a",
+          throwingAgent("a-plan"),
+          fakeAgent("ai", implementOut("a")),
+        ),
+        member(
+          "b",
+          throwingAgent("b-plan"),
+          fakeAgent("bi", implementOut("b")),
+        ),
       ],
       judge,
+      discussRounds: 0,
     });
 
     await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(
@@ -152,6 +171,7 @@ describe("PanelRunner", () => {
         member("b", fakeAgent("b-plan", planOut("B")), implB),
       ],
       judge,
+      discussRounds: 0,
     });
 
     const result = await runner.run("OBJ", "/cwd");
@@ -173,13 +193,13 @@ describe("PanelRunner", () => {
         member("b", planB, fakeAgent("b-impl", implementOut("x"))),
       ],
       judge,
+      discussRounds: 0,
     });
 
     const result = await runner.run("OBJ", "/cwd");
-    // 10+20+5+100 input, 1+2+5+50 output
-    expect(result.usage.inputTokens).toBe(135);
-    expect(result.usage.outputTokens).toBe(58);
-    expect(result.usage.estimated).toBe(true); // judge reported estimated
+    expect(result.usage.inputTokens).toBe(135); // 10+20+5+100
+    expect(result.usage.outputTokens).toBe(58); // 1+2+5+50
+    expect(result.usage.estimated).toBe(true);
   });
 
   it("throws if the signal is already aborted", async () => {
@@ -198,6 +218,7 @@ describe("PanelRunner", () => {
         synthesized_plan: "S",
         rationale: "",
       }),
+      discussRounds: 0,
     });
 
     await expect(
@@ -224,7 +245,140 @@ describe("PanelRunner", () => {
         synthesized_plan: "S",
         rationale: "",
       }),
+      discussRounds: 0,
     });
     expect(runner.name).toBe("panel:claude,codex");
+  });
+
+  describe("discuss phase (--panel-discuss)", () => {
+    it("runs N discuss rounds and feeds opinions to the judge", async () => {
+      const discussA = fakeAgent("a-discuss", { opinion: "OPINION-A" });
+      const discussB = fakeAgent("b-discuss", { opinion: "OPINION-B" });
+      const judge = fakeAgent("judge", {
+        chosen_index: 0,
+        synthesized_plan: "S",
+        rationale: "",
+      });
+
+      const runner = new PanelRunner({
+        members: [
+          member(
+            "a",
+            fakeAgent("a-plan", planOut("A")),
+            fakeAgent("a-impl", implementOut("done")),
+            discussA,
+          ),
+          member(
+            "b",
+            fakeAgent("b-plan", planOut("B")),
+            fakeAgent("b-impl", implementOut("x")),
+            discussB,
+          ),
+        ],
+        judge,
+        discussRounds: 2,
+      });
+
+      await runner.run("OBJ", "/cwd");
+
+      expect(discussA.run).toHaveBeenCalledTimes(2);
+      expect(discussB.run).toHaveBeenCalledTimes(2);
+      // round 2's prompt to A carries round 1's opinions (incl. B's)
+      expect(discussA.lastPrompt).toContain("OPINION-B");
+      expect(discussA.lastPrompt).toContain("Round 1");
+      // the judge sees the discussion transcript
+      expect(judge.lastPrompt).toContain("OPINION-A");
+      expect(judge.lastPrompt).toContain("OPINION-B");
+      expect(judge.lastPrompt).toContain("Discussion");
+    });
+
+    it("continues when a discuss agent throws in a round", async () => {
+      const discussA = fakeAgent("a-discuss", { opinion: "OPINION-A" });
+      const judge = fakeAgent("judge", {
+        chosen_index: 0,
+        synthesized_plan: "S",
+        rationale: "",
+      });
+      const runner = new PanelRunner({
+        members: [
+          member(
+            "a",
+            fakeAgent("a-plan", planOut("A")),
+            fakeAgent("a-impl", implementOut("done A")),
+            discussA,
+          ),
+          member(
+            "b",
+            fakeAgent("b-plan", planOut("B")),
+            fakeAgent("b-impl", implementOut("x")),
+            throwingAgent("b-discuss"),
+          ),
+        ],
+        judge,
+        discussRounds: 1,
+      });
+
+      const result = await runner.run("OBJ", "/cwd");
+      expect(result.output.summary).toBe("done A");
+      expect(judge.lastPrompt).toContain("OPINION-A");
+    });
+
+    it("skips discussion when fewer than 2 plans survive", async () => {
+      const discussA = fakeAgent("a-discuss", { opinion: "OPINION-A" });
+      const judge = fakeAgent("judge", {
+        chosen_index: 0,
+        synthesized_plan: "S",
+        rationale: "",
+      });
+      const runner = new PanelRunner({
+        members: [
+          member(
+            "a",
+            fakeAgent("a-plan", planOut("A")),
+            fakeAgent("a-impl", implementOut("done A")),
+            discussA,
+          ),
+          member(
+            "b",
+            throwingAgent("b-plan"),
+            fakeAgent("b-impl", implementOut("x")),
+            fakeAgent("b-discuss", { opinion: "OPINION-B" }),
+          ),
+        ],
+        judge,
+        discussRounds: 2,
+      });
+
+      await runner.run("OBJ", "/cwd");
+      expect(discussA.run).not.toHaveBeenCalled();
+    });
+
+    it("does not run discuss agents when discussRounds is 0", async () => {
+      const discussA = fakeAgent("a-discuss", { opinion: "x" });
+      const runner = new PanelRunner({
+        members: [
+          member(
+            "a",
+            fakeAgent("a-plan", planOut("A")),
+            fakeAgent("a-impl", implementOut("done")),
+            discussA,
+          ),
+          member(
+            "b",
+            fakeAgent("b-plan", planOut("B")),
+            fakeAgent("b-impl", implementOut("x")),
+          ),
+        ],
+        judge: fakeAgent("judge", {
+          chosen_index: 0,
+          synthesized_plan: "S",
+          rationale: "",
+        }),
+        discussRounds: 0,
+      });
+
+      await runner.run("OBJ", "/cwd");
+      expect(discussA.run).not.toHaveBeenCalled();
+    });
   });
 });

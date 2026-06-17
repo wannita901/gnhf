@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAgent, type CreateAgentOptions } from "./agents/factory.js";
 import {
+  buildDiscussOutputSchema,
   buildJudgeOutputSchema,
   buildPlanOutputSchema,
 } from "./agents/types.js";
@@ -14,6 +15,7 @@ export interface BuiltPanel {
   runner: PanelRunner;
   models: AgentName[];
   judge: AgentName;
+  discussRounds: number;
   warnings: string[];
 }
 
@@ -30,6 +32,7 @@ export function buildPanel(params: {
   panel: string | boolean;
   panelSize?: number;
   judge?: string;
+  panelDiscuss?: number | boolean;
   runInfo: RunInfo;
   config: Config;
   baseAgentOptions: BaseAgentOptions;
@@ -38,6 +41,7 @@ export function buildPanel(params: {
     panel: params.panel,
     panelSize: params.panelSize,
     judge: params.judge,
+    panelDiscuss: params.panelDiscuss,
     defaultAgent: isAgentName(params.config.agent)
       ? params.config.agent
       : undefined,
@@ -48,6 +52,10 @@ export function buildPanel(params: {
     params.runInfo.runDir,
     "output-judge-schema.json",
   );
+  const discussSchemaPath = join(
+    params.runInfo.runDir,
+    "output-discuss-schema.json",
+  );
   writeFileSync(
     planSchemaPath,
     JSON.stringify(buildPlanOutputSchema(), null, 2),
@@ -56,6 +64,11 @@ export function buildPanel(params: {
   writeFileSync(
     judgeSchemaPath,
     JSON.stringify(buildJudgeOutputSchema(), null, 2),
+    "utf-8",
+  );
+  writeFileSync(
+    discussSchemaPath,
+    JSON.stringify(buildDiscussOutputSchema(), null, 2),
     "utf-8",
   );
 
@@ -75,6 +88,17 @@ export function buildPanel(params: {
         ...params.baseAgentOptions,
         schema: buildPlanOutputSchema(),
         schemaPath: planSchemaPath,
+      },
+    ),
+    discuss: createAgent(
+      model,
+      params.runInfo,
+      pathOverride(model),
+      argsOverride(model),
+      {
+        ...params.baseAgentOptions,
+        schema: buildDiscussOutputSchema(),
+        schemaPath: discussSchemaPath,
       },
     ),
     implement: createAgent(
@@ -99,9 +123,14 @@ export function buildPanel(params: {
   );
 
   return {
-    runner: new PanelRunner({ members, judge }),
+    runner: new PanelRunner({
+      members,
+      judge,
+      discussRounds: resolved.discussRounds,
+    }),
     models: resolved.models,
     judge: resolved.judge,
+    discussRounds: resolved.discussRounds,
     warnings: resolved.warnings,
   };
 }

@@ -24,6 +24,7 @@ export class PanelConfigError extends Error {
 export interface ResolvedPanel {
   models: AgentName[];
   judge: AgentName;
+  discussRounds: number;
   warnings: string[];
 }
 
@@ -50,6 +51,7 @@ export function resolvePanel(opts: {
   panel: string | boolean;
   panelSize?: number;
   judge?: string;
+  panelDiscuss?: number | boolean;
   defaultAgent?: string;
 }): ResolvedPanel {
   const warnings: string[] = [];
@@ -106,9 +108,25 @@ export function resolvePanel(opts: {
     );
   }
 
+  let discussRounds = 0;
+  if (opts.panelDiscuss !== undefined && opts.panelDiscuss !== false) {
+    discussRounds = opts.panelDiscuss === true ? 1 : opts.panelDiscuss;
+    if (!Number.isInteger(discussRounds) || discussRounds < 1) {
+      throw new PanelConfigError(
+        `--panel-discuss must be at least 1 (got ${discussRounds})`,
+      );
+    }
+  }
+  if (discussRounds > 0 && models.length < 2) {
+    warnings.push(
+      `--panel-discuss needs 2+ panel agents; discussion will be skipped`,
+    );
+  }
+
   return {
     models: models as AgentName[],
     judge: judge as AgentName,
+    discussRounds,
     warnings,
   };
 }

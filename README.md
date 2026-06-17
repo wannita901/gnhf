@@ -214,6 +214,7 @@ If you run `gnhf` on an existing `gnhf/` branch with a different prompt, gnhf as
 | `--panel [models]`       | Plan-fusion panel: comma-separated models (e.g. `claude,codex`) plan in parallel each iteration, a judge synthesizes one plan, one agent implements it. Bare `--panel` uses the default agent xN. See below. | off                    |
 | `--panel-size <n>`       | Number of same-model panel agents when `--panel` has a single model                                    | `3`                    |
 | `--judge <agent>`        | Agent that judges and synthesizes panel plans                                                          | first panel model      |
+| `--panel-discuss [n]`    | Add a debate phase: panel agents react to each other's plans for `n` rounds before the judge decides (requires `--panel`; bare = 1 round) | off                    |
 | `--meteor-frequency <n>` | Set TUI meteor frequency from 0 to 5 (`0` disables meteors)                                            | `3`                    |
 | `--version`              | Show version                                                                                           |                        |
 
@@ -230,7 +231,12 @@ gnhf --panel claude --panel-size 3 "..."
 
 # Pick the judge explicitly
 gnhf --panel claude,codex,pi --judge claude "..."
+
+# Add a debate phase: agents react to each other's plans before the judge decides
+gnhf --panel claude,codex --panel-discuss 1 "..."
 ```
+
+`--panel-discuss [n]` inserts a debate between planning and judging: every panel agent sees the others' plans and gives the judge an opinion, for `n` rounds (each round also sees the previous rounds' opinions). The judge then synthesizes from the plans plus the full discussion. It needs at least two surviving plans (otherwise it is skipped) and is off unless you pass the flag. Debate can make agents converge — keep `n` small.
 
 - Panel-eligible agents are the spawn-per-iteration ones: `claude`, `codex`, `copilot`, `pi`, `antigravity`. Server/ACP agents (`rovodev`, `opencode`, `acp:*`) are not supported in a panel yet.
 - An explicit model list sets the panel size (duplicates allowed); `--panel-size` only applies to a single-model panel. If both are given and disagree, the model list wins.

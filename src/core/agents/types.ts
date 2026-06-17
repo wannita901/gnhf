@@ -157,6 +157,22 @@ export function buildJudgeOutputSchema(): AgentOutputSchema {
   };
 }
 
+// --panel-discuss: each round a panel member emits one opinion for the judge.
+export interface DiscussOutput {
+  opinion: string;
+}
+
+export function buildDiscussOutputSchema(): AgentOutputSchema {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      opinion: { type: "string" },
+    },
+    required: ["opinion"],
+  };
+}
+
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;

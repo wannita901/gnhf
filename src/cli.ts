@@ -616,6 +616,11 @@ program
     "--judge <agent>",
     "Agent that judges and synthesizes panel plans (default: first panel model)",
   )
+  .option(
+    "--panel-discuss [n]",
+    "Panel debate: agents react to each other's plans for N rounds before the judge decides (requires --panel; bare = 1 round)",
+    parseNonNegativeInteger,
+  )
   .option("--mock", "", false)
   .action(
     async (
@@ -633,6 +638,7 @@ program
         panel?: string | boolean;
         panelSize?: number;
         judge?: string;
+        panelDiscuss?: number | boolean;
         mock: boolean;
       },
     ) => {
@@ -979,6 +985,10 @@ program
         ...schemaOptions,
         acpRegistryOverrides: config.acpRegistryOverrides,
       };
+      if (options.panelDiscuss !== undefined && options.panel === undefined) {
+        console.error("--panel-discuss requires --panel.");
+        process.exit(1);
+      }
       let agent: Agent;
       if (options.panel !== undefined) {
         try {
@@ -986,6 +996,7 @@ program
             panel: options.panel,
             panelSize: options.panelSize,
             judge: options.judge,
+            panelDiscuss: options.panelDiscuss,
             runInfo,
             config: { ...config, commitMessage: effectiveCommitMessage },
             baseAgentOptions,
@@ -996,6 +1007,7 @@ program
           appendDebugLog("panel:configured", {
             models: built.models,
             judge: built.judge,
+            discussRounds: built.discussRounds,
           });
           agent = built.runner;
         } catch (err) {

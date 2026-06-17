@@ -2,14 +2,17 @@ import {
   type Agent,
   type AgentResult,
   type AgentRunOptions,
+  type DiscussOutput,
   type JudgeOutput,
   type PlanOutput,
   type TokenUsage,
 } from "./agents/types.js";
 import {
+  buildDiscussPrompt,
   buildImplementPrompt,
   buildJudgePrompt,
   buildPlanPrompt,
+  type DiscussRound,
   type PanelPlan,
 } from "../templates/panel-prompts.js";
 
@@ -19,12 +22,15 @@ import {
 export interface PanelMember {
   model: string;
   plan: Agent;
+  discuss: Agent;
   implement: Agent;
 }
 
 export interface PanelRunnerDeps {
   members: PanelMember[];
   judge: Agent;
+  // Number of --panel-discuss rounds (0 = no debate, the default).
+  discussRounds: number;
 }
 
 const ABORT_MESSAGE = "Agent was aborted";
@@ -61,10 +67,12 @@ export class PanelRunner implements Agent {
   name: string;
   private members: PanelMember[];
   private judge: Agent;
+  private discussRounds: number;
 
   constructor(deps: PanelRunnerDeps) {
     this.members = deps.members;
     this.judge = deps.judge;
+    this.discussRounds = deps.discussRounds;
     this.name = `panel:${deps.members.map((m) => m.model).join(",")}`;
   }
 
@@ -131,10 +139,57 @@ export class PanelRunner implements Agent {
       },
     );
 
+    // ---- Discuss stage (optional): members react to each other's plans ----
+    // Needs 2+ survivors to be a debate; otherwise it is skipped.
+    const rounds: DiscussRound[] = [];
+    if (this.discussRounds > 0 && plans.length >= 2) {
+      for (let round = 1; round <= this.discussRounds; round++) {
+        onMessage?.(`panel: discussion round ${round}/${this.discussRounds}`);
+        const discussPrompt = buildDiscussPrompt(prompt, plans, rounds);
+        const settledOpinions = await Promise.allSettled(
+          plans.map((p) =>
+            this.members[p.memberIndex]!.discuss.run(discussPrompt, cwd, {
+              signal,
+              onUsage: (u) =>
+                reportUsage(`discuss-r${round}-${p.memberIndex}`, u),
+              onMessage,
+              logPath: subLogPath(
+                logPath,
+                `discuss-r${round}-${p.memberIndex}`,
+              ),
+            }).then((result) => ({ model: p.model, result })),
+          ),
+        );
+        if (signal?.aborted) throw new Error(ABORT_MESSAGE);
+
+        const opinions = settledOpinions
+          .filter(
+            (
+              s,
+            ): s is PromiseFulfilledResult<{
+              model: string;
+              result: AgentResult;
+            }> => s.status === "fulfilled",
+          )
+          .map((s) => {
+            const out = s.value.result
+              .output as unknown as Partial<DiscussOutput>;
+            return {
+              round,
+              model: s.value.model,
+              opinion: typeof out.opinion === "string" ? out.opinion : "",
+            };
+          })
+          .filter((o) => o.opinion.trim().length > 0);
+
+        if (opinions.length > 0) rounds.push(opinions);
+      }
+    }
+
     // ---- Judge stage: pick a base plan and synthesize an improved one ----
     onMessage?.("panel: judge selecting and synthesizing a plan");
     const judgeRes = await this.judge.run(
-      buildJudgePrompt(prompt, plans),
+      buildJudgePrompt(prompt, plans, rounds),
       cwd,
       {
         signal,
@@ -180,7 +235,7 @@ export class PanelRunner implements Agent {
 
   async close(): Promise<void> {
     const agents = [
-      ...this.members.flatMap((m) => [m.plan, m.implement]),
+      ...this.members.flatMap((m) => [m.plan, m.discuss, m.implement]),
       this.judge,
     ];
     for (const agent of agents) {
