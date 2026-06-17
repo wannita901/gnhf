@@ -6,7 +6,7 @@ import {
   buildPlanOutputSchema,
 } from "./agents/types.js";
 import { isAgentName, type AgentName, type Config } from "./config.js";
-import { restoreWorkingTree, stashWorkingTree } from "./git.js";
+import { getHeadCommit, restoreWorkingTree, stashWorkingTree } from "./git.js";
 import { PanelRunner, type PanelMember } from "./panel.js";
 import { resolvePanel } from "./panel-config.js";
 import type { RunInfo } from "./run.js";
@@ -104,11 +104,12 @@ export function buildPanel(params: {
       members,
       judge,
       isolatePlanStage: async (cwd, run) => {
+        const baseSha = getHeadCommit(cwd);
         const stashed = stashWorkingTree(cwd);
         try {
           return await run();
         } finally {
-          restoreWorkingTree(cwd, stashed);
+          restoreWorkingTree(cwd, stashed, baseSha);
         }
       },
     }),

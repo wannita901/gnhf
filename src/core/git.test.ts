@@ -455,16 +455,16 @@ describe("git utilities", () => {
   });
 
   describe("restoreWorkingTree", () => {
-    it("resets to HEAD without popping when nothing was stashed", () => {
-      restoreWorkingTree("/repo", false);
-      expect(argsOfCall(0)).toEqual(["reset", "--hard", "HEAD"]);
+    it("resets to the base sha without popping when nothing was stashed", () => {
+      restoreWorkingTree("/repo", false, "abc123");
+      expect(argsOfCall(0)).toEqual(["reset", "--hard", "abc123"]);
       expect(argsOfCall(1)).toEqual(["clean", "-fd"]);
       expect(mockExecFileSync).toHaveBeenCalledTimes(2);
     });
 
-    it("resets to HEAD then pops the stash when changes were stashed", () => {
-      restoreWorkingTree("/repo", true);
-      expect(argsOfCall(0)).toEqual(["reset", "--hard", "HEAD"]);
+    it("resets to the base sha then pops the stash when changes were stashed", () => {
+      restoreWorkingTree("/repo", true, "abc123");
+      expect(argsOfCall(0)).toEqual(["reset", "--hard", "abc123"]);
       expect(argsOfCall(1)).toEqual(["clean", "-fd"]);
       expect(argsOfCall(2)).toEqual(["stash", "pop"]);
     });

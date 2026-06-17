@@ -305,11 +305,19 @@ export function stashWorkingTree(cwd: string): boolean {
   return true;
 }
 
-// Drop any changes made since stashWorkingTree (reset to HEAD), then restore the
-// previously stashed changes when there were any. Used to discard stray writes a
-// read-only stage left behind without losing pre-existing uncommitted work.
-export function restoreWorkingTree(cwd: string, stashed: boolean): void {
-  resetHard(cwd);
+// Drop any changes made since stashWorkingTree, then restore the previously
+// stashed changes when there were any. Hard-resets to baseSha (the HEAD captured
+// before the read-only stage) rather than HEAD so a stray commit the stage left
+// behind is discarded too, and the stash replays onto its original base instead
+// of a moved HEAD. Used to undo what a read-only stage did without losing
+// pre-existing uncommitted work.
+export function restoreWorkingTree(
+  cwd: string,
+  stashed: boolean,
+  baseSha: string,
+): void {
+  git(["reset", "--hard", baseSha], cwd);
+  git(["clean", "-fd"], cwd);
   if (stashed) git(["stash", "pop"], cwd);
 }
 
