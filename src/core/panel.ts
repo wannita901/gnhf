@@ -6,6 +6,7 @@ import {
   type JudgeOutput,
   type PlanOutput,
   type TokenUsage,
+  PermanentAgentError,
 } from "./agents/types.js";
 import {
   buildDiscussPrompt,
@@ -123,6 +124,18 @@ export class PanelRunner implements Agent {
       .map((s) => s.value);
 
     if (survivors.length === 0) {
+      // Preserve the orchestrator's immediate-abort contract: if every planner
+      // hit a permanent error (e.g. quota/credit exhaustion), rethrow it rather
+      // than collapsing to a generic error the orchestrator would retry.
+      const reasons = settled
+        .filter((s): s is PromiseRejectedResult => s.status === "rejected")
+        .map((s) => s.reason);
+      const permanent = reasons.find(
+        (r): r is PermanentAgentError => r instanceof PermanentAgentError,
+      );
+      if (permanent && reasons.every((r) => r instanceof PermanentAgentError)) {
+        throw permanent;
+      }
       throw new Error("panel: all planning agents failed");
     }
 

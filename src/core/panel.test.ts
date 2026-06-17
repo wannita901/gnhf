@@ -7,6 +7,7 @@ import type {
   AgentRunOptions,
   TokenUsage,
 } from "./agents/types.js";
+import { PermanentAgentError } from "./agents/types.js";
 
 function usage(input: number, output: number, estimated = false): TokenUsage {
   return {
@@ -43,6 +44,15 @@ function throwingAgent(name: string): Agent {
     name,
     run: vi.fn(async () => {
       throw new Error(`${name} failed`);
+    }),
+  };
+}
+
+function permanentAgent(name: string): Agent {
+  return {
+    name,
+    run: vi.fn(async () => {
+      throw new PermanentAgentError(`${name} out of credit`, "credit");
     }),
   };
 }
@@ -155,6 +165,89 @@ describe("PanelRunner", () => {
     await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(
       /all planning agents failed/,
     );
+  });
+
+  it("rethrows PermanentAgentError when every planner hits one", async () => {
+    const judge = fakeAgent("judge", {
+      chosen_index: 0,
+      synthesized_plan: "S",
+      rationale: "",
+    });
+    const runner = new PanelRunner({
+      members: [
+        member(
+          "a",
+          permanentAgent("a-plan"),
+          fakeAgent("ai", implementOut("a")),
+        ),
+        member(
+          "b",
+          permanentAgent("b-plan"),
+          fakeAgent("bi", implementOut("b")),
+        ),
+      ],
+      judge,
+      discussRounds: 0,
+    });
+
+    await expect(runner.run("OBJ", "/cwd")).rejects.toBeInstanceOf(
+      PermanentAgentError,
+    );
+  });
+
+  it("throws a generic error when planners fail for mixed reasons", async () => {
+    const judge = fakeAgent("judge", {
+      chosen_index: 0,
+      synthesized_plan: "S",
+      rationale: "",
+    });
+    const runner = new PanelRunner({
+      members: [
+        member(
+          "a",
+          permanentAgent("a-plan"),
+          fakeAgent("ai", implementOut("a")),
+        ),
+        member(
+          "b",
+          throwingAgent("b-plan"),
+          fakeAgent("bi", implementOut("b")),
+        ),
+      ],
+      judge,
+      discussRounds: 0,
+    });
+
+    await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(
+      /all planning agents failed/,
+    );
+  });
+
+  it("instructs the judge not to modify files", async () => {
+    const judge = fakeAgent("judge", {
+      chosen_index: 0,
+      synthesized_plan: "S",
+      rationale: "",
+    });
+    const runner = new PanelRunner({
+      members: [
+        member(
+          "a",
+          fakeAgent("a-plan", planOut("A")),
+          fakeAgent("ai", implementOut("a")),
+        ),
+        member(
+          "b",
+          fakeAgent("b-plan", planOut("B")),
+          fakeAgent("bi", implementOut("b")),
+        ),
+      ],
+      judge,
+      discussRounds: 0,
+    });
+
+    await runner.run("OBJ", "/cwd");
+    expect(judge.lastPrompt).toMatch(/do NOT modify files/i);
   });
 
   it("falls back to the first plan when the judge index is out of range", async () => {

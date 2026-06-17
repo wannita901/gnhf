@@ -92,7 +92,7 @@ export function buildJudgePrompt(
 
   return `## Panel judge mode
 
-Several agents independently proposed plans for the next iteration of the task below${rounds.length ? ", then discussed them" : ""}. Compare them, then choose the strongest base plan and synthesize an improved plan that folds in the best ideas from the others.
+Several agents independently proposed plans for the next iteration of the task below${rounds.length ? ", then discussed them" : ""}. Compare them, then choose the strongest base plan and synthesize an improved plan that folds in the best ideas from the others. This is a selection/synthesis step only: do NOT modify files, run builds/tests, or make commits.
 
 Output ONLY JSON with:
 - chosen_index: the index of the base plan you build on (must be one of the indices listed below)
