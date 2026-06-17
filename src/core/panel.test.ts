@@ -143,7 +143,10 @@ describe("PanelRunner", () => {
     const permanent = (): Agent => ({
       name: "x",
       run: vi.fn(async () => {
-        throw new PermanentAgentError("out of credit", "credit balance too low");
+        throw new PermanentAgentError(
+          "out of credit",
+          "credit balance too low",
+        );
       }),
     });
     const judge = fakeAgent("judge", {
@@ -159,14 +162,19 @@ describe("PanelRunner", () => {
       judge,
     });
 
-    await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(PermanentAgentError);
+    await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(
+      PermanentAgentError,
+    );
   });
 
   it("does not mask a mixed failure as permanent", async () => {
     const permanent = (): Agent => ({
       name: "p",
       run: vi.fn(async () => {
-        throw new PermanentAgentError("out of credit", "credit balance too low");
+        throw new PermanentAgentError(
+          "out of credit",
+          "credit balance too low",
+        );
       }),
     });
     const transient = (): Agent => ({

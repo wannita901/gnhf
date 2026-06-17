@@ -136,9 +136,7 @@ export class PanelRunner implements Agent {
         const reasons = settled
           .filter((s): s is PromiseRejectedResult => s.status === "rejected")
           .map((s) => s.reason);
-        const permanent = reasons.find(
-          (r) => r instanceof PermanentAgentError,
-        );
+        const permanent = reasons.find((r) => r instanceof PermanentAgentError);
         if (
           permanent &&
           reasons.every((r) => r instanceof PermanentAgentError)
