@@ -211,8 +211,38 @@ If you run `gnhf` on an existing `gnhf/` branch with a different prompt, gnhf as
 | `--worktree`             | Run in a separate git worktree (enables multiple agents concurrently)                                  | `false`                |
 | `--current-branch`       | Run on the current branch instead of creating a `gnhf/` branch                                         | `false`                |
 | `--push`                 | Push the current branch after each successful iteration                                                | `false`                |
+| `--panel [models]`       | Plan-fusion panel: comma-separated models (e.g. `claude,codex`) plan in parallel each iteration, a judge synthesizes one plan, one agent implements it. Bare `--panel` uses the default agent xN. See below. | off                    |
+| `--panel-size <n>`       | Number of same-model panel agents when `--panel` has a single model                                    | `3`                    |
+| `--judge <agent>`        | Agent that judges and synthesizes panel plans                                                          | first panel model      |
+| `--panel-discuss [n]`    | Add a debate phase: panel agents react to each other's plans for `n` rounds before the judge decides (requires `--panel`; bare = 1 round) | off                    |
 | `--meteor-frequency <n>` | Set TUI meteor frequency from 0 to 5 (`0` disables meteors)                                            | `3`                    |
 | `--version`              | Show version                                                                                           |                        |
+
+### Panel Fusion
+
+`--panel` runs several agents as a panel each iteration instead of one. The diversity happens at the **planning** stage: every panel agent proposes a plan in parallel (read-only), a judge reads them all and synthesizes a single improved plan, and then **one agent** — the author of the judge's chosen base plan — implements and tests it. Fanning out at planning is cheap and conflict-free; converging to a single implementer keeps the commit clean.
+
+```sh
+# Cross-model panel (the real diversity win)
+gnhf --panel claude,codex "reduce complexity of the codebase"
+
+# Same model xN (sampling diversity only; weaker)
+gnhf --panel claude --panel-size 3 "..."
+
+# Pick the judge explicitly
+gnhf --panel claude,codex,pi --judge claude "..."
+
+# Add a debate phase: agents react to each other's plans before the judge decides
+gnhf --panel claude,codex --panel-discuss 1 "..."
+```
+
+`--panel-discuss [n]` inserts a debate between planning and judging: every panel agent sees the others' plans and gives the judge an opinion, for `n` rounds (each round also sees the previous rounds' opinions). The judge then synthesizes from the plans plus the full discussion. It needs at least two surviving plans (otherwise it is skipped) and is off unless you pass the flag. Debate can make agents converge — keep `n` small.
+
+- Panel-eligible agents are the spawn-per-iteration ones: `claude`, `codex`, `copilot`, `pi`, `antigravity`. Server/ACP agents (`rovodev`, `opencode`, `acp:*`) are not supported in a panel yet.
+- An explicit model list sets the panel size (duplicates allowed); `--panel-size` only applies to a single-model panel. If both are given and disagree, the model list wins.
+- Cross-model panels (`claude,codex,…`) are where fusion pays off; same-model panels rely on sampling variation and are the weaker fallback.
+- Panel runs cost roughly N planning calls + a judge call + one implementation call per iteration. Token caps (`--max-tokens`) apply to the combined total.
+- `--panel` is a runtime flag; resuming a run without it falls back to a single agent.
 
 ## Configuration
 

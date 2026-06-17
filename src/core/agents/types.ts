@@ -116,6 +116,63 @@ export function buildAgentOutputSchema(opts: {
   };
 }
 
+// --- Panel fusion (--panel) -------------------------------------------------
+// The plan and judge stages use their own output shapes. They reuse
+// validateAgentOutput (string + number checks cover these fields), and the
+// extra properties ride along on the validated record at runtime.
+
+export interface PlanOutput {
+  plan: string;
+  approach: string;
+}
+
+export interface JudgeOutput {
+  chosen_index: number;
+  synthesized_plan: string;
+  rationale: string;
+}
+
+export function buildPlanOutputSchema(): AgentOutputSchema {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      plan: { type: "string" },
+      approach: { type: "string" },
+    },
+    required: ["plan", "approach"],
+  };
+}
+
+export function buildJudgeOutputSchema(): AgentOutputSchema {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      chosen_index: { type: "number" },
+      synthesized_plan: { type: "string" },
+      rationale: { type: "string" },
+    },
+    required: ["chosen_index", "synthesized_plan", "rationale"],
+  };
+}
+
+// --panel-discuss: each round a panel member emits one opinion for the judge.
+export interface DiscussOutput {
+  opinion: string;
+}
+
+export function buildDiscussOutputSchema(): AgentOutputSchema {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      opinion: { type: "string" },
+    },
+    required: ["opinion"],
+  };
+}
+
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
