@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { PanelRunner, type PanelMember } from "./panel.js";
-import type {
-  Agent,
-  AgentOutput,
-  AgentResult,
-  AgentRunOptions,
-  TokenUsage,
+import {
+  PermanentAgentError,
+  type Agent,
+  type AgentOutput,
+  type AgentResult,
+  type AgentRunOptions,
+  type TokenUsage,
 } from "./agents/types.js";
 
 function usage(input: number, output: number, estimated = false): TokenUsage {
@@ -136,6 +137,101 @@ describe("PanelRunner", () => {
     await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(
       /all planning agents failed/,
     );
+  });
+
+  it("rethrows PermanentAgentError when every planner hits one", async () => {
+    const permanent = (): Agent => ({
+      name: "x",
+      run: vi.fn(async () => {
+        throw new PermanentAgentError("out of credit", "credit balance too low");
+      }),
+    });
+    const judge = fakeAgent("judge", {
+      chosen_index: 0,
+      synthesized_plan: "S",
+      rationale: "",
+    });
+    const runner = new PanelRunner({
+      members: [
+        member("a", permanent(), fakeAgent("ai", implementOut("a"))),
+        member("b", permanent(), fakeAgent("bi", implementOut("b"))),
+      ],
+      judge,
+    });
+
+    await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(PermanentAgentError);
+  });
+
+  it("does not mask a mixed failure as permanent", async () => {
+    const permanent = (): Agent => ({
+      name: "p",
+      run: vi.fn(async () => {
+        throw new PermanentAgentError("out of credit", "credit balance too low");
+      }),
+    });
+    const transient = (): Agent => ({
+      name: "t",
+      run: vi.fn(async () => {
+        throw new Error("nope");
+      }),
+    });
+    const runner = new PanelRunner({
+      members: [
+        member("a", permanent(), fakeAgent("ai", implementOut("a"))),
+        member("b", transient(), fakeAgent("bi", implementOut("b"))),
+      ],
+      judge: fakeAgent("judge", {
+        chosen_index: 0,
+        synthesized_plan: "S",
+        rationale: "",
+      }),
+    });
+
+    await expect(runner.run("OBJ", "/cwd")).rejects.toThrow(
+      /all planning agents failed/,
+    );
+  });
+
+  it("runs the judge inside isolatePlanStage too", async () => {
+    const calls: string[] = [];
+    const planA = fakeAgent("a-plan", planOut("A"));
+    planA.run = vi.fn(async (prompt: string) => {
+      calls.push("plan");
+      (planA as { lastPrompt?: string }).lastPrompt = prompt;
+      return {
+        output: planOut("A") as unknown as AgentOutput,
+        usage: usage(1, 1),
+      } satisfies AgentResult;
+    });
+    const judge: Agent = {
+      name: "judge",
+      run: vi.fn(async () => {
+        calls.push("judge");
+        return {
+          output: {
+            chosen_index: 0,
+            synthesized_plan: "S",
+            rationale: "",
+          } as unknown as AgentOutput,
+          usage: usage(1, 1),
+        } satisfies AgentResult;
+      }),
+    };
+    const runner = new PanelRunner({
+      members: [member("a", planA, fakeAgent("a-impl", implementOut("done")))],
+      judge,
+      isolatePlanStage: async (_cwd, run) => {
+        calls.push("before");
+        try {
+          return await run();
+        } finally {
+          calls.push("after");
+        }
+      },
+    });
+
+    await runner.run("OBJ", "/cwd");
+    expect(calls).toEqual(["before", "plan", "judge", "after"]);
   });
 
   it("falls back to the first plan when the judge index is out of range", async () => {

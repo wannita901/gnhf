@@ -1,4 +1,5 @@
 import {
+  PermanentAgentError,
   type Agent,
   type AgentResult,
   type AgentRunOptions,
@@ -90,11 +91,17 @@ export class PanelRunner implements Agent {
       onUsage?.(this.sumUsage(usageByKey, estimated));
     };
 
-    // ---- Plan stage: every member proposes a plan in parallel (read-only) ----
-    onMessage?.(`panel: planning with ${this.members.length} agents`);
+    // Plan and judge stages both run general coding CLIs and must not leave
+    // writes or commits that the implement stage would fold into its commit, so
+    // both run inside the read-only isolation wrapper.
     const planPrompt = buildPlanPrompt(prompt);
-    const runPlans = () =>
-      Promise.allSettled(
+    const planAndJudge = async (): Promise<{
+      plans: (PanelPlan & { memberIndex: number })[];
+      judged: Partial<JudgeOutput>;
+    }> => {
+      // ---- Plan stage: every member proposes a plan in parallel (read-only) ----
+      onMessage?.(`panel: planning with ${this.members.length} agents`);
+      const settled = await Promise.allSettled(
         this.members.map((member, i) =>
           member.plan
             .run(planPrompt, cwd, {
@@ -106,66 +113,85 @@ export class PanelRunner implements Agent {
             .then((result) => ({ memberIndex: i, result })),
         ),
       );
-    const settled = this.isolatePlanStage
-      ? await this.isolatePlanStage(cwd, runPlans)
-      : await runPlans();
 
-    // An abort must tear down the whole iteration, not be mistaken for a
-    // survivable per-agent planning failure.
-    if (signal?.aborted) throw new Error(ABORT_MESSAGE);
+      // An abort must tear down the whole iteration, not be mistaken for a
+      // survivable per-agent planning failure.
+      if (signal?.aborted) throw new Error(ABORT_MESSAGE);
 
-    const survivors = settled
-      .filter(
-        (
-          s,
-        ): s is PromiseFulfilledResult<{
-          memberIndex: number;
-          result: AgentResult;
-        }> => s.status === "fulfilled",
-      )
-      .map((s) => s.value);
+      const survivors = settled
+        .filter(
+          (
+            s,
+          ): s is PromiseFulfilledResult<{
+            memberIndex: number;
+            result: AgentResult;
+          }> => s.status === "fulfilled",
+        )
+        .map((s) => s.value);
 
-    if (survivors.length === 0) {
-      throw new Error("panel: all planning agents failed");
-    }
+      if (survivors.length === 0) {
+        // If every planner hit a permanent error (e.g. quota/credit), propagate
+        // it so the orchestrator aborts immediately instead of treating the
+        // generic failure as a retryable hard error and backing off.
+        const reasons = settled
+          .filter((s): s is PromiseRejectedResult => s.status === "rejected")
+          .map((s) => s.reason);
+        const permanent = reasons.find(
+          (r) => r instanceof PermanentAgentError,
+        );
+        if (
+          permanent &&
+          reasons.every((r) => r instanceof PermanentAgentError)
+        ) {
+          throw permanent;
+        }
+        throw new Error("panel: all planning agents failed");
+      }
 
-    const plans: (PanelPlan & { memberIndex: number })[] = survivors.map(
-      (s, idx) => {
-        const out = s.result.output as unknown as Partial<PlanOutput>;
-        return {
-          index: idx,
-          memberIndex: s.memberIndex,
-          model: this.members[s.memberIndex]!.model,
-          plan: typeof out.plan === "string" ? out.plan : "",
-          approach: typeof out.approach === "string" ? out.approach : "",
-        };
-      },
-    );
-
-    // ---- Judge stage: pick a base plan and synthesize an improved one ----
-    onMessage?.("panel: judge selecting and synthesizing a plan");
-    // A judge failure must not discard the plan work already done: fall back to
-    // the first plan (the same fallback used for an out-of-range chosen_index)
-    // so the iteration still implements something. An abort still tears down.
-    let judged: Partial<JudgeOutput> = {};
-    try {
-      const judgeRes = await this.judge.run(
-        buildJudgePrompt(prompt, plans),
-        cwd,
-        {
-          signal,
-          onUsage: (u) => reportUsage("judge", u),
-          onMessage,
-          logPath: subLogPath(logPath, "judge"),
+      const plans: (PanelPlan & { memberIndex: number })[] = survivors.map(
+        (s, idx) => {
+          const out = s.result.output as unknown as Partial<PlanOutput>;
+          return {
+            index: idx,
+            memberIndex: s.memberIndex,
+            model: this.members[s.memberIndex]!.model,
+            plan: typeof out.plan === "string" ? out.plan : "",
+            approach: typeof out.approach === "string" ? out.approach : "",
+          };
         },
       );
-      judged = judgeRes.output as unknown as Partial<JudgeOutput>;
-    } catch (err) {
-      if (signal?.aborted) throw new Error(ABORT_MESSAGE);
-      onMessage?.(
-        `panel: judge failed (${err instanceof Error ? err.message : String(err)}); using first plan`,
-      );
-    }
+
+      // ---- Judge stage: pick a base plan and synthesize an improved one ----
+      onMessage?.("panel: judge selecting and synthesizing a plan");
+      // A judge failure must not discard the plan work already done: fall back to
+      // the first plan (the same fallback used for an out-of-range chosen_index)
+      // so the iteration still implements something. An abort still tears down.
+      let judged: Partial<JudgeOutput> = {};
+      try {
+        const judgeRes = await this.judge.run(
+          buildJudgePrompt(prompt, plans),
+          cwd,
+          {
+            signal,
+            onUsage: (u) => reportUsage("judge", u),
+            onMessage,
+            logPath: subLogPath(logPath, "judge"),
+          },
+        );
+        judged = judgeRes.output as unknown as Partial<JudgeOutput>;
+      } catch (err) {
+        if (signal?.aborted) throw new Error(ABORT_MESSAGE);
+        onMessage?.(
+          `panel: judge failed (${err instanceof Error ? err.message : String(err)}); using first plan`,
+        );
+      }
+      return { plans, judged };
+    };
+
+    const { plans, judged } = this.isolatePlanStage
+      ? await this.isolatePlanStage(cwd, planAndJudge)
+      : await planAndJudge();
+
     if (signal?.aborted) throw new Error(ABORT_MESSAGE);
     const chosen =
       typeof judged.chosen_index === "number" &&
