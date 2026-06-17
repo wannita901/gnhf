@@ -20,6 +20,8 @@ import {
   createWorktree,
   removeWorktree,
   worktreeExists,
+  stashWorkingTree,
+  restoreWorkingTree,
 } from "./git.js";
 
 const mockExecFileSync = vi.mocked(execFileSync);
@@ -424,6 +426,47 @@ describe("git utilities", () => {
       resetHard("/repo");
       expect(argsOfCall(0)).toEqual(["reset", "--hard", "HEAD"]);
       expect(argsOfCall(1)).toEqual(["clean", "-fd"]);
+    });
+  });
+
+  describe("stashWorkingTree", () => {
+    it("returns false and does not stash when the tree is clean", () => {
+      mockExecFileSync.mockReturnValue("");
+      expect(stashWorkingTree("/repo")).toBe(false);
+      expect(argsOfCall(0)).toEqual(["status", "--porcelain"]);
+      expect(mockExecFileSync).toHaveBeenCalledTimes(1);
+    });
+
+    it("stashes tracked and untracked changes when the tree is dirty", () => {
+      mockExecFileSync.mockImplementation((_cmd, args) => {
+        const argv = args as string[];
+        if (argv[0] === "status") return " M src/index.ts\n?? new.ts";
+        return "";
+      });
+      expect(stashWorkingTree("/repo")).toBe(true);
+      expect(argsOfCall(1)).toEqual([
+        "stash",
+        "push",
+        "--include-untracked",
+        "-m",
+        "gnhf: panel plan",
+      ]);
+    });
+  });
+
+  describe("restoreWorkingTree", () => {
+    it("resets to HEAD without popping when nothing was stashed", () => {
+      restoreWorkingTree("/repo", false);
+      expect(argsOfCall(0)).toEqual(["reset", "--hard", "HEAD"]);
+      expect(argsOfCall(1)).toEqual(["clean", "-fd"]);
+      expect(mockExecFileSync).toHaveBeenCalledTimes(2);
+    });
+
+    it("resets to HEAD then pops the stash when changes were stashed", () => {
+      restoreWorkingTree("/repo", true);
+      expect(argsOfCall(0)).toEqual(["reset", "--hard", "HEAD"]);
+      expect(argsOfCall(1)).toEqual(["clean", "-fd"]);
+      expect(argsOfCall(2)).toEqual(["stash", "pop"]);
     });
   });
 

@@ -25,6 +25,11 @@ export interface PanelMember {
 export interface PanelRunnerDeps {
   members: PanelMember[];
   judge: Agent;
+  // Wraps the read-only plan stage so stray writes (or concurrent corruption)
+  // from plan agents sharing one checkout are discarded before the implement
+  // stage commits. Optional so unit tests can run without a git repo; production
+  // wiring supplies a git stash/restore implementation.
+  isolatePlanStage?: <T>(cwd: string, run: () => Promise<T>) => Promise<T>;
 }
 
 const ABORT_MESSAGE = "Agent was aborted";
@@ -61,10 +66,12 @@ export class PanelRunner implements Agent {
   name: string;
   private members: PanelMember[];
   private judge: Agent;
+  private isolatePlanStage?: PanelRunnerDeps["isolatePlanStage"];
 
   constructor(deps: PanelRunnerDeps) {
     this.members = deps.members;
     this.judge = deps.judge;
+    this.isolatePlanStage = deps.isolatePlanStage;
     this.name = `panel:${deps.members.map((m) => m.model).join(",")}`;
   }
 
@@ -86,18 +93,22 @@ export class PanelRunner implements Agent {
     // ---- Plan stage: every member proposes a plan in parallel (read-only) ----
     onMessage?.(`panel: planning with ${this.members.length} agents`);
     const planPrompt = buildPlanPrompt(prompt);
-    const settled = await Promise.allSettled(
-      this.members.map((member, i) =>
-        member.plan
-          .run(planPrompt, cwd, {
-            signal,
-            onUsage: (u) => reportUsage(`plan-${i}`, u),
-            onMessage,
-            logPath: subLogPath(logPath, `plan-${i}`),
-          })
-          .then((result) => ({ memberIndex: i, result })),
-      ),
-    );
+    const runPlans = () =>
+      Promise.allSettled(
+        this.members.map((member, i) =>
+          member.plan
+            .run(planPrompt, cwd, {
+              signal,
+              onUsage: (u) => reportUsage(`plan-${i}`, u),
+              onMessage,
+              logPath: subLogPath(logPath, `plan-${i}`),
+            })
+            .then((result) => ({ memberIndex: i, result })),
+        ),
+      );
+    const settled = this.isolatePlanStage
+      ? await this.isolatePlanStage(cwd, runPlans)
+      : await runPlans();
 
     // An abort must tear down the whole iteration, not be mistaken for a
     // survivable per-agent planning failure.
@@ -133,19 +144,29 @@ export class PanelRunner implements Agent {
 
     // ---- Judge stage: pick a base plan and synthesize an improved one ----
     onMessage?.("panel: judge selecting and synthesizing a plan");
-    const judgeRes = await this.judge.run(
-      buildJudgePrompt(prompt, plans),
-      cwd,
-      {
-        signal,
-        onUsage: (u) => reportUsage("judge", u),
-        onMessage,
-        logPath: subLogPath(logPath, "judge"),
-      },
-    );
+    // A judge failure must not discard the plan work already done: fall back to
+    // the first plan (the same fallback used for an out-of-range chosen_index)
+    // so the iteration still implements something. An abort still tears down.
+    let judged: Partial<JudgeOutput> = {};
+    try {
+      const judgeRes = await this.judge.run(
+        buildJudgePrompt(prompt, plans),
+        cwd,
+        {
+          signal,
+          onUsage: (u) => reportUsage("judge", u),
+          onMessage,
+          logPath: subLogPath(logPath, "judge"),
+        },
+      );
+      judged = judgeRes.output as unknown as Partial<JudgeOutput>;
+    } catch (err) {
+      if (signal?.aborted) throw new Error(ABORT_MESSAGE);
+      onMessage?.(
+        `panel: judge failed (${err instanceof Error ? err.message : String(err)}); using first plan`,
+      );
+    }
     if (signal?.aborted) throw new Error(ABORT_MESSAGE);
-
-    const judged = judgeRes.output as unknown as Partial<JudgeOutput>;
     const chosen =
       typeof judged.chosen_index === "number" &&
       Number.isInteger(judged.chosen_index) &&

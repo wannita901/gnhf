@@ -158,6 +158,81 @@ describe("PanelRunner", () => {
     expect(result.output.summary).toBe("done A"); // fell back to index 0
   });
 
+  it("falls back to the first plan when the judge throws", async () => {
+    const implA = fakeAgent("a-impl", implementOut("done A"));
+    const implB = fakeAgent("b-impl", implementOut("done B"));
+    const judge: Agent = {
+      name: "judge",
+      run: vi.fn(async () => {
+        throw new Error("judge boom");
+      }),
+    };
+    const runner = new PanelRunner({
+      members: [
+        member("a", fakeAgent("a-plan", planOut("A")), implA),
+        member("b", fakeAgent("b-plan", planOut("B")), implB),
+      ],
+      judge,
+    });
+
+    const result = await runner.run("OBJ", "/cwd");
+    expect(result.output.summary).toBe("done A"); // first plan implemented
+    expect(implB.run).not.toHaveBeenCalled();
+  });
+
+  it("still aborts when the judge throws on an aborted signal", async () => {
+    const controller = new AbortController();
+    const judge: Agent = {
+      name: "judge",
+      run: vi.fn(async () => {
+        controller.abort();
+        throw new Error("aborted mid-judge");
+      }),
+    };
+    const implA = fakeAgent("a-impl", implementOut("done A"));
+    const runner = new PanelRunner({
+      members: [member("a", fakeAgent("a-plan", planOut("A")), implA)],
+      judge,
+    });
+
+    await expect(
+      runner.run("OBJ", "/cwd", { signal: controller.signal }),
+    ).rejects.toThrow(/Agent was aborted/);
+    expect(implA.run).not.toHaveBeenCalled();
+  });
+
+  it("wraps the plan stage in isolatePlanStage when provided", async () => {
+    const calls: string[] = [];
+    const planA = fakeAgent("a-plan", planOut("A"));
+    planA.run = vi.fn(async (prompt: string) => {
+      calls.push("plan");
+      (planA as { lastPrompt?: string }).lastPrompt = prompt;
+      return {
+        output: planOut("A") as unknown as AgentOutput,
+        usage: usage(1, 1),
+      } satisfies AgentResult;
+    });
+    const runner = new PanelRunner({
+      members: [member("a", planA, fakeAgent("a-impl", implementOut("done")))],
+      judge: fakeAgent("judge", {
+        chosen_index: 0,
+        synthesized_plan: "S",
+        rationale: "",
+      }),
+      isolatePlanStage: async (_cwd, run) => {
+        calls.push("before");
+        try {
+          return await run();
+        } finally {
+          calls.push("after");
+        }
+      },
+    });
+
+    await runner.run("OBJ", "/cwd");
+    expect(calls).toEqual(["before", "plan", "after"]);
+  });
+
   it("aggregates token usage across plan, judge, and implement", async () => {
     const planA = fakeAgent("a-plan", planOut("A"), usage(10, 1));
     const planB = fakeAgent("b-plan", planOut("B"), usage(20, 2));

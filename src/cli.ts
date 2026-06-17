@@ -53,7 +53,7 @@ import { startSleepPrevention } from "./core/sleep.js";
 import { createAgent } from "./core/agents/factory.js";
 import type { Agent } from "./core/agents/types.js";
 import { buildPanel } from "./core/panel-build.js";
-import { PanelConfigError } from "./core/panel-config.js";
+import { PanelConfigError, resolvePanel } from "./core/panel-config.js";
 import { getDefaultTelemetry, initDefaultTelemetry } from "./core/telemetry.js";
 import {
   getCommitMessageSchemaFields,
@@ -721,6 +721,26 @@ program
       if (options.currentBranch && options.worktree) {
         console.error("Cannot combine --current-branch and --worktree.");
         process.exit(1);
+      }
+
+      // Validate panel options before any branch or run dir is created so a
+      // typo'd --panel/--judge/--panel-size cannot leave orphaned state behind.
+      // resolvePanel is pure; buildPanel re-resolves later for the schema writes.
+      if (options.panel !== undefined) {
+        try {
+          resolvePanel({
+            panel: options.panel,
+            panelSize: options.panelSize,
+            judge: options.judge,
+            defaultAgent: isAgentName(config.agent) ? config.agent : undefined,
+          });
+        } catch (err) {
+          if (err instanceof PanelConfigError) {
+            console.error(err.message);
+            process.exit(1);
+          }
+          throw err;
+        }
       }
 
       const cliStopWhen =

@@ -6,6 +6,7 @@ import {
   buildPlanOutputSchema,
 } from "./agents/types.js";
 import { isAgentName, type AgentName, type Config } from "./config.js";
+import { restoreWorkingTree, stashWorkingTree } from "./git.js";
 import { PanelRunner, type PanelMember } from "./panel.js";
 import { resolvePanel } from "./panel-config.js";
 import type { RunInfo } from "./run.js";
@@ -99,7 +100,18 @@ export function buildPanel(params: {
   );
 
   return {
-    runner: new PanelRunner({ members, judge }),
+    runner: new PanelRunner({
+      members,
+      judge,
+      isolatePlanStage: async (cwd, run) => {
+        const stashed = stashWorkingTree(cwd);
+        try {
+          return await run();
+        } finally {
+          restoreWorkingTree(cwd, stashed);
+        }
+      },
+    }),
     models: resolved.models,
     judge: resolved.judge,
     warnings: resolved.warnings,
